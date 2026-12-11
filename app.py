@@ -1,8 +1,8 @@
 """
 Open webhook: accepts ANY data and returns everything received, always with 200 OK.
 Also reads "wa_id" + "payload" from the data and sends a WhatsApp template:
-payload "New Booking"       -> template new_booking
-payload "existing_booking"  -> template existing_booking
+    payload "New Booking"       -> template new_booking
+    payload "existing_booking"  -> template existing_booking
 
 Run locally:  pip install flask && python app.py
 Render start: gunicorn app:app
@@ -53,7 +53,7 @@ def normalize(text):
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")
 
 
-def send_whatsapp(body):
+def _send_whatsapp(body):
     """Look for wa_id + payload in the customer's data and send the matching template."""
     wa_id = find_key(body, "wa_id")
     payload = find_key(body, "payload")
@@ -92,7 +92,12 @@ def send_whatsapp(body):
                       api_response=api_response)
     except Exception as e:
         result.update(template=template, error=repr(e))
-    print("[WHATSAPP]", json.dumps(result), flush=True)
+    return result
+
+
+def send_whatsapp(body):
+    result = _send_whatsapp(body)
+    print("[WHATSAPP]", json.dumps(result), flush=True)  # logged for every outcome
     return result
 
 
@@ -149,6 +154,9 @@ def list_data():
 @app.get("/health")
 def health():
     return jsonify(status="ok"), 200
+
+
+
 
 
 
