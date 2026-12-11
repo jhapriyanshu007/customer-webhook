@@ -1,63 +1,83 @@
 """
-Simple customer webhook for local testing.
-No auth, no database - data is kept in memory and saved to customers.json.
+Open webhook: accepts ANY data from customers - no required fields, no validation.
+Handles JSON (any shape), form data, or raw text. Everything is stored as received.
 
-Run:   pip install flask && python app.py
-Test:  curl -X POST http://localhost:5000/webhook -H "Content-Type: application/json" \
-            -d '{"customer_id":"C1","name":"Acme","email":"a@acme.com"}'
+Run locally:  pip install flask && python app.py
+Render start: gunicorn app:app
 """
 import json
 import os
-from datetime import datetime
+import threading
+import uuid
+from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
-FILE = "customers.json"
-
-# load existing data on start
-customers = {}
-if os.path.exists(FILE):
-    with open(FILE) as f:
-        customers = json.load(f)
+DATA_FILE = os.getenv("DATA_FILE", "received.jsonl")  # one JSON record per line
+lock = threading.Lock()
 
 
-def save():
-    with open(FILE, "w") as f:
-        json.dump(customers, f, indent=2)
+def read_all():
+    if not os.path.exists(DATA_FILE):
+        return []
+    with open(DATA_FILE) as f:
+        return [json.loads(line) for line in f if line.strip()]
 
 
-@app.post("/webhook")
-def webhook():
-    data = request.get_json(silent=True)
-    if data is None:
-        return jsonify(success=False, error="Send valid JSON"), 400
-
-    records = data if isinstance(data, list) else [data]
-    saved = []
-    for rec in records:
-        cid = str(rec.get("customer_id", "")).strip()
-        if not cid:
-            return jsonify(success=False, error="customer_id is required"), 400
-        rec["received_at"] = datetime.now().isoformat()
-        customers[cid] = rec
-        saved.append(cid)
-    save()
-    print("Received:", json.dumps(records, indent=2))
-    return jsonify(success=True, saved=saved)
+def parse_body():
+    """Return whatever the customer sent, in the most useful form."""
+    data = request.get_json(force=True, silent=True)
+    if data is not None:
+        return data
+    if request.form:
+        return request.form.to_dict(flat=False) if any(
+            len(v) > 1 for v in request.form.listvalues()) else request.form.to_dict()
+    raw = request.get_data(as_text=True)
+    return raw if raw else None
 
 
-@app.get("/customers")
-def list_customers():
-    return jsonify(success=True, count=len(customers), data=list(customers.values()))
+@app.route("/", defaults={"path": ""}, methods=["POST", "PUT", "PATCH"])
+@app.route("/<path:path>", methods=["POST", "PUT", "PATCH"])
+def receive(path):
+    record = {
+        "id": uuid.uuid4().hex[:12],
+        "received_at": datetime.now(timezone.utc).isoformat(),
+        "path": "/" + path,
+        "method": request.method,
+        "ip": request.headers.get("X-Forwarded-For", request.remote_addr),
+        "query": request.args.to_dict(),
+        "payload": parse_body(),
+    }
+    with lock:
+        with open(DATA_FILE, "a") as f:
+            f.write(json.dumps(record) + "\n")
+    print("Received:", json.dumps(record, indent=2), flush=True)
+    return jsonify(success=True, id=record["id"])
 
 
-@app.get("/customers/<cid>")
-def get_customer(cid):
-    if cid not in customers:
-        return jsonify(success=False, error="Not found"), 404
-    return jsonify(success=True, data=customers[cid])
+@app.get("/data")
+def list_data():
+    rows = read_all()
+    rows.reverse()  # newest first
+    limit = request.args.get("limit", type=int)
+    if limit:
+        rows = rows[:limit]
+    return jsonify(success=True, count=len(rows), data=rows)
+
+
+@app.get("/data/<rid>")
+def get_data(rid):
+    for r in read_all():
+        if r["id"] == rid:
+            return jsonify(success=True, data=r)
+    return jsonify(success=False, error="Not found"), 404
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", 5000)), debug=True)
