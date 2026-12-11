@@ -1,8 +1,8 @@
 """
 Open webhook: accepts ANY data and returns everything received, always with 200 OK.
 Also reads "wa_id" + "payload" from the data and sends a WhatsApp template:
-    payload "New Booking"       -> template new_booking
-    payload "existing_booking"  -> template existing_booking
+payload "New Booking"       -> template new_booking
+payload "existing_booking"  -> template existing_booking
 
 Run locally:  pip install flask && python app.py
 Render start: gunicorn app:app
