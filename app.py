@@ -1,6 +1,5 @@
 """
-Open webhook: accepts ANY data from customers - no required fields, no validation.
-Handles JSON (any shape), form data, or raw text. Everything is stored as received.
+Open webhook: accepts ANY data and returns everything received, always with 200 OK.
 
 Run locally:  pip install flask && python app.py
 Render start: gunicorn app:app
@@ -18,21 +17,13 @@ DATA_FILE = os.getenv("DATA_FILE", "received.jsonl")  # one JSON record per line
 lock = threading.Lock()
 
 
-def read_all():
-    if not os.path.exists(DATA_FILE):
-        return []
-    with open(DATA_FILE) as f:
-        return [json.loads(line) for line in f if line.strip()]
-
-
 def parse_body():
     """Return whatever the customer sent, in the most useful form."""
     data = request.get_json(force=True, silent=True)
     if data is not None:
         return data
     if request.form:
-        return request.form.to_dict(flat=False) if any(
-            len(v) > 1 for v in request.form.listvalues()) else request.form.to_dict()
+        return request.form.to_dict()
     raw = request.get_data(as_text=True)
     return raw if raw else None
 
@@ -49,34 +40,31 @@ def receive(path):
         "query": request.args.to_dict(),
         "payload": parse_body(),
     }
-    with lock:
-        with open(DATA_FILE, "a") as f:
-            f.write(json.dumps(record) + "\n")
+    try:
+        with lock:
+            with open(DATA_FILE, "a") as f:
+                f.write(json.dumps(record) + "\n")
+    except Exception as e:  # never fail the customer because of storage
+        print("[STORAGE ERROR]", repr(e), flush=True)
     print("Received:", json.dumps(record, indent=2), flush=True)
-    return jsonify(success=True, id=record["id"])
+
+    # always 200 OK with everything that was received
+    return jsonify(success=True, **record), 200
 
 
 @app.get("/data")
 def list_data():
-    rows = read_all()
+    rows = []
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE) as f:
+            rows = [json.loads(l) for l in f if l.strip()]
     rows.reverse()  # newest first
-    limit = request.args.get("limit", type=int)
-    if limit:
-        rows = rows[:limit]
-    return jsonify(success=True, count=len(rows), data=rows)
-
-
-@app.get("/data/<rid>")
-def get_data(rid):
-    for r in read_all():
-        if r["id"] == rid:
-            return jsonify(success=True, data=r)
-    return jsonify(success=False, error="Not found"), 404
+    return jsonify(success=True, count=len(rows), data=rows), 200
 
 
 @app.get("/health")
 def health():
-    return jsonify(status="ok")
+    return jsonify(status="ok"), 200
 
 
 if __name__ == "__main__":
