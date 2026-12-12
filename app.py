@@ -1,11 +1,11 @@
 """
 Open webhook: accepts ANY data and returns everything received, always with 200 OK.
 Also reads "wa_id" + "payload" from the data and sends a WhatsApp template:
-    payload "New Booking"       -> template new_booking
-    payload "existing_booking"  -> template existing_booking
+payload "New Booking"       -> template new_booking
+payload "existing_booking"  -> template existing_booking
 
-Run locally:  pip install flask && python app.py
-Render start: gunicorn app:app
+Run locally:  pip install -r requirements.txt && python app.py
+Render start: gunicorn -w 2 --threads 8 -b 0.0.0.0:$PORT app:app
 """
 import json
 import os
@@ -15,11 +15,17 @@ import uuid
 from datetime import datetime, timezone
 
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 DATA_FILE = os.getenv("DATA_FILE", "received.jsonl")  # one JSON record per line
 lock = threading.Lock()
+
+# WhatsApp calls run in a background pool so the webhook can reply instantly
+pool = ThreadPoolExecutor(max_workers=int(os.getenv("WA_WORKERS", "30")))
+http = requests.Session()  # reuses connections = much faster repeated calls
+http.mount("https://", requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=50))
 
 WA_URL = os.getenv("WA_URL", "https://apiwa.wocom365.com/v3/739152589273510/messages")
 WA_API_KEY = os.getenv("WA_API_KEY", "")  # set this as an environment variable
@@ -78,7 +84,7 @@ def _send_whatsapp(body):
         "template": {"name": template, "language": {"code": "en"}},
     }
     try:
-        r = requests.post(
+        r = http.post(
             WA_URL,
             headers={"apikey": WA_API_KEY, "Content-Type": "application/json"},
             json=data,
@@ -130,12 +136,11 @@ def receive(path):
                 f.write(json.dumps(record) + "\n")
     except Exception as e:  # never fail the customer because of storage
         print("[STORAGE ERROR]", repr(e), flush=True)
-    print("Received:", json.dumps(record, indent=2), flush=True)
+    print("Received:", json.dumps(record), flush=True)
 
-    try:
-        whatsapp = send_whatsapp(record["payload"])
-    except Exception as e:
-        whatsapp = {"sent": False, "error": repr(e)}
+    # send in background; result is printed in the logs as [WHATSAPP]
+    pool.submit(lambda: send_whatsapp(record["payload"]))
+    whatsapp = "queued (see [WHATSAPP] lines in logs)"
 
     # always 200 OK with everything that was received
     return jsonify(success=True, **record, whatsapp=whatsapp), 200
@@ -156,9 +161,7 @@ def health():
     return jsonify(status="ok"), 200
 
 
-
-
-
-
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", 5000)), debug=True)
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
