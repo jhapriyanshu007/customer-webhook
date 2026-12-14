@@ -3,9 +3,9 @@ Open webhook: accepts ANY data and returns everything received, always with 200 
 Then runs the WhatsApp flow in the background:
 
   Customer taps button "New Booking"      -> send new_booking_tem
-      customer replies with details       -> send reservation_team
+  customer replies with details       -> send reservation_team
   Customer taps button "existing_booking" -> send existing_booking_tem
-      customer replies with details       -> send support_team_assist_tem
+  customer replies with details       -> send support_team_assist_tem
   Customer taps button "Fab Guest"        -> send fab_guest_tem
 
 Run locally:  pip install -r requirements.txt && python app.py
