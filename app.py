@@ -1,8 +1,9 @@
 """
 Open webhook: accepts ANY data and returns everything received, always with 200 OK.
 Also reads "wa_id" + "payload" from the data and sends a WhatsApp template:
-payload "New Booking"       -> template new_booking
-payload "existing_booking"  -> template existing_booking
+    payload "New Booking"       -> template new_booking_tem
+    payload "existing_booking"  -> template existing_booking_tem
+    payload "Fab Guest"         -> template fab_guest_tem
 
 Run locally:  pip install -r requirements.txt && python app.py
 Render start: gunicorn -w 2 --threads 8 -b 0.0.0.0:$PORT app:app
@@ -27,13 +28,14 @@ pool = ThreadPoolExecutor(max_workers=int(os.getenv("WA_WORKERS", "30")))
 http = requests.Session()  # reuses connections = much faster repeated calls
 http.mount("https://", requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=50))
 
-WA_URL = os.getenv("WA_URL", "https://apiwa.wocom365.com/v3/739152589273510/messages")
+WA_URL = os.getenv("WA_URL", "https://apiwa.wocom365.com/v3/731944126679010/messages")
 WA_API_KEY = os.getenv("WA_API_KEY", "")  # set this as an environment variable
 
 # normalized payload text -> template name
 TEMPLATES = {
-    "new_booking": "new_booking",
-    "existing_booking": "existing_booking",
+    "new_booking": "new_booking_tem",
+    "existing_booking": "existing_booking_tem",
+    "fab_guest": "fab_guest_tem",
 }
 
 
@@ -161,7 +163,5 @@ def health():
     return jsonify(status="ok"), 200
 
 
-if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=int(os.getenv("PORT", 5000)), debug=True)
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
